@@ -2,7 +2,7 @@
 
 这里记的是**用户能看到的变化**，倒序排列。历史更细的改动见 git 提交记录。
 
-## 0.3.8
+## 0.3.9
 
 ### 修复
 
@@ -25,7 +25,8 @@
 
 ### 注意
 
-- `package.json`：版本 0.3.8，`engines.dsh` 为 `^0.1.0 || ^0.2.0 || ^0.2.2-rc.1 || ^0.3.0-alpha.1`（覆盖 DSH 0.1.x、0.2.x 与 0.3.0 各预览版起直到 0.3.x，不含 0.4.x；运行中的 0.3.0-rc.4 在范围内）；`dsh.client` 补上 `external: ["@deepseek-ai/dsh-client-ui-primitives"]`，不再依赖 primitives 恰好是 immediately 包才加载成功。
+- `package.json`：版本 0.3.9，`engines.dsh` 为 `^0.1.0 || ^0.2.0 || ^0.2.2-rc.1 || ^0.3.0-alpha.1`（覆盖 DSH 0.1.x、0.2.x 与 0.3.0 各预览版起直到 0.3.x，不含 0.4.x；运行中的 0.3.0-rc.4 在范围内）；`dsh.client` 补上 `external: ["@deepseek-ai/dsh-client-ui-primitives"]`，不再依赖 primitives 恰好是 immediately 包才加载成功。
+- 0.3.8 只在 npm 暂存过、没有公开发布（npm 的暂存批准/拒绝接口对这条记录返回 404，未能批准）；内容不变，本次以 0.3.9 直接发布。旧暂存记录不影响 0.3.9。
 - 桌面版在 DSH 0.3.0 上还没有在本环境验证过；`dsh-app://app` 的例外仍在代码里，但 0.2.2 起 Connection 自己的 Host/Origin 检查会先于本插件 handler 运行且只认 `http(s)` 同源，桌面壳若保留该 Origin 会被 DSH 拦下，所以这个例外主要保护更早的 DSH。`DSH_PI_AI_CATALOG_PANEL_HOSTS` 也只是进一步收窄，非 loopback Host 仍需先被 DSH 的 `trustedHosts` 放行。
 
 ## 0.3.7
