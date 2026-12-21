@@ -254,21 +254,42 @@ expect("plugin: a -free suffix keeps that deployment's own numbers", [rowOf(plug
 expect("plugin: and does not borrow the qualified model's", rowOf(plugin, "probe/deepseek-v4.1-flash-free").contextWindow === OFFICIAL_FLASH.contextWindow, false);
 expect("plugin: the models.dev tier covers a model no bundled catalog has", rowOf(plugin, "probe/zephyr-9-pro").contextWindow, 900000);
 /*
- * Aggregators mirror other people's catalogs, so a catalog route that carries
- * the same name must outrank them: openrouter's own row wins over opencode-go's
- * for longcat-2.0, and both numbers are read from those catalogs rather than
- * pinned here (the assertion is about which route answered, not about its size).
+ * models.dev says a model reasons but carries no level table. A date-suffixed
+ * DeepSeek alias known only to models.dev (`deepseek-v4.1-flash-1214`) keeps the
+ * winning models.dev numbers, but its levels come from the release-tag-insensitive
+ * family donor on the official route (`DeepSeek-V41-Flash`) — max included.
  */
-expect("plugin: a catalog route outranks the aggregator for the same name", rowOf(plugin, "probe/longcat-2.0").contextWindow, catalogRow("openrouter", "meituan/longcat-2.0").contextWindow);
-expect("plugin: and it is not the aggregator's row that answered", catalogRow("openrouter", "meituan/longcat-2.0").contextWindow === catalogRow("opencode-go", "longcat-2.0").contextWindow, false);
+const donorDir = mkdtempSync(join(tmpdir(), "dsh-mm-donor-"));
+try {
+	const donorSnapshot = join(donorDir, "snapshot.json");
+	writeFileSync(donorSnapshot, JSON.stringify({ fetchedAt: new Date().toISOString(), source: "test", providers: 1, count: 1, models: {
+		"deepseek-v4.1-flash-1214": { provider: "deepseek", name: "DeepSeek V4.1 Flash 1214", contextWindow: 1048576, maxTokens: 393216, input: ["text", "image"], reasoning: true }
+	} }));
+	const donor = run(["--source", ADAPTER, "--plugin", PLUGIN], { DSH_PI_AI_CATALOG_SNAPSHOT: donorSnapshot });
+	const donorRow = rowOf(donor, "probe/deepseek-v4.1-flash-1214");
+	expect("models.dev-only DeepSeek date alias keeps its matched numbers", [donorRow.contextWindow, donorRow.maxTokens, donorRow.input], [1048576, 393216, ["text", "image"]]);
+	expect("and borrows the official route's levels, max included", donorRow.reasoning, ["off", "low", "high", "max"]);
+} finally {
+	rmSync(donorDir, { recursive: true, force: true });
+}
+/*
+ * Aggregators mirror other people's catalogs, so a catalog route that carries
+ * the same name must outrank them: vercel-ai-gateway's own row wins over
+ * opencode-go's for longcat-2.5, and both numbers are read from those catalogs
+ * rather than pinned here (the assertion is about which route answered, not
+ * about its size).
+ */
+expect("plugin: a catalog route outranks the aggregator for the same name", rowOf(plugin, "probe/longcat-2.5").contextWindow, catalogRow("vercel-ai-gateway", "meituan/longcat-2.5").contextWindow);
+expect("plugin: and it is not the aggregator's row that answered", catalogRow("vercel-ai-gateway", "meituan/longcat-2.5").contextWindow === catalogRow("opencode-go", "longcat-2.5").contextWindow, false);
 expect("plugin: a model nothing describes keeps the route default", rowOf(plugin, "probe/unknown-model-x").contextWindow, ROUTE_DEFAULT);
 expect("plugin: a model nothing describes offers no levels", rowOf(plugin, "probe/unknown-model-x").reasoning, []);
 /*
- * Hy/hunyuan has no vendor route of its own — only opencode-go carries it — so
- * the aggregator stays that family's upstream: a bare `hy4-preview` must not
- * fall to the same-named entries other catalogs hold.
+ * Hy/hunyuan has no vendor route of its own — opencode-go is the family's
+ * representative in the catalog — so the aggregator stays that family's upstream:
+ * a bare `hy4-flash` must not fall to the same-named entries other catalogs hold
+ * (fireworks lists it with a smaller window).
  */
-expect("plugin: the hy family keeps its aggregator upstream", rowOf(plugin, "probe/hy4-preview").contextWindow, catalogRow("opencode-go", "hy4-preview").contextWindow);
+expect("plugin: the hy family keeps its aggregator upstream", rowOf(plugin, "probe/hy4-flash").contextWindow, catalogRow("opencode-go", "hy4-flash").contextWindow);
 expect("plugin: the route's own api is kept", glm.api, "openai-responses");
 expect("plugin: the route's own baseUrl is kept", glm.baseUrl, "http://127.0.0.1:1/v1");
 expect("plugin: catalog cost is not copied in", glm.cost, { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });

@@ -16,7 +16,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { adapterEntry, nodeModulesDir } from "../dev-paths.mjs";
-import { quietLogger, sandbox, suite } from "./harness.mjs";
+import { cordisContext, quietLogger, sandbox, suite } from "./harness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PLUGIN = join(HERE, "..", "lib/index.mjs");
@@ -58,25 +58,8 @@ process.env.DSH_PI_AI_CATALOG_REFRESH = "0";
 const plugin = await import(pathToFileURL(PLUGIN).href);
 const { apply, Config } = await import(pathToFileURL(adapterEntry()).href);
 
-const noop = () => {};
 const quiet = quietLogger();
-const captured = {};
-const ctx = {
-	get: () => undefined,
-	inject: noop,
-	on: noop,
-	/* The adapter reads its settings namespace off the plugin fiber. */
-	fiber: { entry: { options: { id: "llm-pi-ai" } } },
-	logger: quiet,
-	llm: {
-		registerConfigurableProviders: () => ({ replace: noop }),
-		registerModelDiscovery: noop,
-		registerAdapter: (_routes, adapter) => {
-			captured.adapter = adapter;
-			return { replace: noop };
-		}
-	}
-};
+const { ctx, captured } = cordisContext(quiet);
 
 const route = (models) => ({
 	displayName: "probe",

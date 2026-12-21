@@ -129,6 +129,12 @@ export function cordisContext(logger = quietLogger()) {
 			get: () => undefined,
 			inject: noop,
 			on: noop,
+			/*
+			 * DSH 0.3.0's adapter builds its provider registry as a Cordis Service,
+			 * whose base constructor registers itself through `ctx.reflect.provide()`.
+			 * Older adapters never read `reflect`, so a no-op is harmless there too.
+			 */
+			reflect: { provide: noop },
 			/* The adapter reads its settings namespace off the plugin fiber. */
 			fiber: { entry: { options: { id: "llm-pi-ai" } } },
 			logger,

@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-metadata",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "description": "Capability metadata for hand-declared gateway models, resolved at runtime by bare model name (context window, output cap, reasoning levels, vision) — matched against the official DeepSeek route's catalog, the installed pi-ai catalog, opencode and models.dev, without writing to your settings.",
   "author": "mx_ (https://www.npmjs.com/~mx_)",
   "license": "MIT",
@@ -14,7 +14,8 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22",
+    "dsh": "^0.1.0 || ^0.2.0 || ^0.2.2-rc.1 || ^0.3.0-alpha.1"
   },
   "main": "./lib/index.mjs",
   "exports": {
@@ -61,6 +62,9 @@
       "inject": [
         "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-client-ui-settings-models"
+      ],
+      "external": [
+        "@deepseek-ai/dsh-client-ui-primitives"
       ]
     }
   },

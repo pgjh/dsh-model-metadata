@@ -24,7 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { adapterEntry } from "./dev-paths.mjs";
-import { sandbox } from "./tests/harness.mjs";
+import { cordisContext, sandbox } from "./tests/harness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -151,6 +151,9 @@ function loadProviders() {
 					{ id: "probe/deepseek-v4.1-flash", name: "probe/deepseek-v4.1-flash" },
 					{ id: "probe/deepseek-v41-flash", name: "probe/deepseek-v41-flash" },
 					{ id: "probe/DeepSeek-V4-Flash-Vision", name: "probe/DeepSeek-V4-Flash-Vision" },
+					/* a date-suffixed DeepSeek alias known only to models.dev: it has no
+					 * level table of its own and must borrow the official route's */
+					{ id: "probe/deepseek-v4.1-flash-1214", name: "probe/deepseek-v4.1-flash-1214" },
 					/* the same model under a gateway's deployment qualifier */
 					{ id: "probe/deepseek-v4.1-flash-self", name: "probe/deepseek-v4.1-flash-self" },
 					/* a configured suffix that is not a deployment marker: its own row wins */
@@ -162,11 +165,11 @@ function loadProviders() {
 					/* a chat row and a non-chat row sharing one bare name */
 					{ id: "probe/nebula-5", name: "probe/nebula-5" },
 					/* an aggregator/catalog disagreement: the catalog must win */
-					{ id: "probe/longcat-2.0", name: "probe/longcat-2.0" },
+					{ id: "probe/longcat-2.5", name: "probe/longcat-2.5" },
 					/* a model nothing anywhere describes */
 					{ id: "probe/unknown-model-x", name: "probe/unknown-model-x" },
 					/* the hy family's own upstream is the opencode-go aggregator */
-					{ id: "probe/hy4-preview", name: "probe/hy4-preview" },
+					{ id: "probe/hy4-flash", name: "probe/hy4-flash" },
 					{ id: "deepseek-v4-flash", name: "deepseek-v4-flash" }
 				]
 			}
@@ -185,30 +188,14 @@ function loadProviders() {
 
 /** A Cordis context stub: enough for `apply()` to build and hand us the adapter. */
 function fakeContext() {
-	const captured = {};
-	const noop = () => {};
 	const logged = (level) => (...args) => process.stderr.write(`[${level}] ${args.map((value) => String(value)).join(" ")}\n`);
-	const ctx = {
-		get: () => undefined,
-		inject: noop,
-		on: noop,
-		/*
-		 * The adapter reads its settings namespace off the plugin fiber. A real
-		 * DSH provides it; this stub has to name the same entry the fixture models.
-		 */
-		fiber: { entry: { options: { id: "llm-pi-ai" } } },
-		logger: { debug: logged("debug"), info: logged("plugin"), warn: logged("warn"), error: logged("error") },
-		llm: {
-			registerConfigurableProviders: () => ({ replace: noop }),
-			registerModelDiscovery: noop,
-			registerAdapter: (routes, adapter) => {
-				captured.routes = routes;
-				captured.adapter = adapter;
-				return { replace: noop };
-			}
-		}
-	};
-	return { ctx, captured };
+	/*
+	 * Reuse the suite's shared stub: besides the fiber and logger this tool has
+	 * always provided, DSH 0.3.0's adapter needs `ctx.reflect.provide` (its
+	 * provider registry is a Cordis Service). Keeping one helper means the next
+	 * context requirement reaches every tool at once.
+	 */
+	return cordisContext({ debug: logged("debug"), info: logged("plugin"), warn: logged("warn"), error: logged("error") });
 }
 
 /*

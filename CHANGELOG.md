@@ -2,6 +2,32 @@
 
 这里记的是**用户能看到的变化**，倒序排列。历史更细的改动见 git 提交记录。
 
+## 0.3.8
+
+### 修复
+
+- **DSH 0.3.0 折叠后的模型行里也能看到结论行**：0.3.0 把每个模型行折成一行摘要（id + 可选的显示名），点该行的「模型选项 / Model options」才展开 DSH 自己的「上下文窗口」「最大输出 token 数」「输入类型」「推理等级」和卡片「保存」。在 0.3.0 上，插件原来只在展开后的网格里插结论行，于是折叠时整张卡片看不到任何「自动匹配 / 无匹配」，展开后又挤在第一列里（0.2.2 的行没有折叠这一层，结论行是跟着行一起出现的）。现在结论行挂在**每一行**上，折叠时就看得见；展开后横跨整行（`1 / -1`），折叠、展开都不会把它弄丢；英文设置页里也是英文。旧行结构照旧支持：0.2.2 的只出结论行，0.2.1 及更早仍出两个选择器 +「写入」。
+- **新加或改名的行还没保存就能出结论**：编辑器里出现一个存储的配置答不上来的 id（刚点「添加模型」还没保存、或把某一行改成别的名字）时，客户端把这些 id 作为 `draft=<id>`（每次最多 64 个）带在 `/model-metadata/matrix?provider=…` 上，宿主只读地查目录、把它们作为 `{ id }` 行补进这张卡的路由。它不写任何配置；保存过的行不受影响，重复的草稿 id 不会重复追加，草稿也不能凭空造出一条没配置的路由。实测新加一行输入 `probe/glm-5.3` 立刻显示「自动匹配：zai · 1M / 输出 128K · 有推理等级 · 纯文本」，把这一行改成一个目录里没有的名字立刻变成「无匹配」。
+- **界面数据路由在 DSH 0.2.2 起不再绕过登录**：0.2.2 起 WebServer 默认只把路由交给已登录会话，`GET /model-metadata/matrix` 因此和 `/api` 一样在登录之后；更早的 DSH 没有插件路由的校验钩子，老版本上这条路由仍然是端口可达就能读。插件自己的 Host / Origin 检查（跨站、跨源拒绝）、`DSH_PI_AI_CATALOG_PANEL=off`、`DSH_PI_AI_CATALOG_PANEL_HOSTS` 和桌面版 `dsh-app://app` 的 loopback 例外都保留。
+- **命令行 overlay 里的声明不再被目录值盖掉，声明缓存也会跟着 overlay / home patch 变**：DSH 0.3.0 的 `settings` 服务除了 `user`（profile 覆盖）还给出 `value`（生效配置）和 `base`。以前插件只看 `user`，于是只在 `--patch` overlay 里写的 `contextWindow`、`reasoningEfforts` 等字段会被当成「没声明」而借目录值；缓存也只盯 profile patch。现在有 overlay 时以生效的 `value` 为准，并把 schema 自动补出来的空 `input: []` / 空 `reasoningEfforts` 对象剔掉（否则每个模型都会被当成「已声明」而借不到图/推理），缓存 key 同时看 profile patch、home patch 和 overlay 文件；没有 overlay 的部署照旧走 `user`，行为不变。（真机 `--patch` 场景本环境未跑，由 `tests/settings-service.mjs` 的替身覆盖。）
+- **只被 models.dev 认识的型号也能借到完整档位（含 max），结论行会列出实际档位**：models.dev 只回答「会不会推理」，没有档位表；此前这类命中只落到 pi-ai 的默认档位 `off/minimal/low/medium/high`，没有 `max` / `xhigh`。现在命中的来源没有档位表时，会按去掉末尾 4–8 位日期/发布号的家族名，到同一型号自家的上游路由或官方 DeepSeek 目录里找带档位表的行来借——例如 `deepseek-v4.1-flash-1214` 仍取 `models.dev:deepseek` 的容量和输入，档位借官方 DeepSeek 的 `off/low/high/max`；容量、输入和来源仍按原来的排名决定。结论行现在写成 `有推理等级（off / low / high / max）`，不打开模型选择器也能看到这一行实际能用哪些档位（来源没有档位表时仍只写「有推理等级」）。**显式声明 `reasoningEfforts` 的行仍以声明为准**：声明里没有 `max` 就不会出现 `max`，想跟随目录就删掉该行声明（旧版插件点过「写入」或曾批量写入过统一 `off/low/medium/high` 的配置要留意这一点）。
+- **「无匹配」把该填的字段说清楚**：DSH 0.3.0 不再有「容量」折叠，两个字段是「上下文窗口」「最大输出 token 数」，原来那句「容量请自己填」指代不清。中文现在是「无匹配：哪里的目录都不认识这个名字，容量请自己填（上下文窗口 / 最大输出 token 数）」，英文是 "No match: no catalog knows this name — set its capacity yourself (context window / max output tokens)"。
+
+### 测试
+
+- 无头套件跟上 DSH 0.3.0：适配器替身补上 `ctx.reflect.provide`（0.3.0 的适配器把 `PiAiProviderRegistry` 注册成 Cordis Service），用 `Config(providers)` 包配置，目录期望值改从当前目录读（`longcat-2.5`、`hy4-flash` 等）。`node verify.mjs` 81/81（新增一个仅 models.dev 知道的 DeepSeek 日期别名场景：容量/输入取 models.dev 行、档位借官方 `off/low/high/max`）；`tests/panel.mjs` 134/134（新增草稿行路由、`draft` 请求参数、去重与字节上限断言，以及结论行列出档位、宿主下发档位断言的补充）；`tests/settings-service.mjs` 13/13（新增 0.3.0 `value`/`base`、overlay 声明生效、schema 投影空 `input` 不算声明、缓存 key 覆盖 overlay/home 文件）；`tests/unit.mjs` 95/95、`tests/install-plugin.mjs` 134/134、`tests/refresh-policy.mjs` 44/44、`tests/wire-effort.mjs` 12/12、`tests/hot-snapshot.mjs` 11/11、`tests/hot-add-model.mjs` 5/5。
+- 浏览器验收工具按 0.3.0 折叠行的**结构**认行（`[data-row-key]` + 行自己的「模型选项 / Model options」开关），不再依赖行首 id 输入框；行开关的识别与语言无关，结论行也认英文文本（导航步骤仍是中文标签）。`tests/fusion-live.mjs` 现在要求「任何行展开之前就已有结论行」，否则退出 2。实测：`browser-check` 展开前 16 个结论行、总数 16（展开的行里 1 个），英文读出的结论正确；`fusion-live` 展开前 16 个、展开的行里 1 个。
+- `tests/new-route.mjs` 与 `tests/fusion-write.mjs` 没有适配 0.3.0：它们驱动的是旧版 DSH（≤0.2.1）的界面与设置文件，属于已知的遗留工具，README 的开发表已按「旧版 DSH」标注。
+
+### 文档
+
+- README 更新到 0.3.0 的界面：用法讲清折叠行 /「模型选项」/ 每一行都有的结论行、未保存行经 `draft` 立刻出结论；「容量为什么不在这个界面里改」、开关表、注意里的路由鉴权、FAQ（改配置、手机、400 排查）都按「0.2.2 起 DSH 自己的控件和保存，0.2.1 及更早才用插件的选择器和写入」改写；开发表把 `browser-check` / `fusion-live` 标为支持 0.3.0 折叠行，把 `new-route` / `fusion-write` 标为遗留工具；安装节补上支持的 DSH 范围（`engines.dsh`）。
+
+### 注意
+
+- `package.json`：版本 0.3.8，`engines.dsh` 为 `^0.1.0 || ^0.2.0 || ^0.2.2-rc.1 || ^0.3.0-alpha.1`（覆盖 DSH 0.1.x、0.2.x 与 0.3.0 各预览版起直到 0.3.x，不含 0.4.x；运行中的 0.3.0-rc.4 在范围内）；`dsh.client` 补上 `external: ["@deepseek-ai/dsh-client-ui-primitives"]`，不再依赖 primitives 恰好是 immediately 包才加载成功。
+- 桌面版在 DSH 0.3.0 上还没有在本环境验证过；`dsh-app://app` 的例外仍在代码里，但 0.2.2 起 Connection 自己的 Host/Origin 检查会先于本插件 handler 运行且只认 `http(s)` 同源，桌面壳若保留该 Origin 会被 DSH 拦下，所以这个例外主要保护更早的 DSH。`DSH_PI_AI_CATALOG_PANEL_HOSTS` 也只是进一步收窄，非 loopback Host 仍需先被 DSH 的 `trustedHosts` 放行。
+
 ## 0.3.7
 
 ### 修复

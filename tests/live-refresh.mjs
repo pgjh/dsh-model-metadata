@@ -13,7 +13,7 @@
  */
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { sandbox } from "./harness.mjs";
+import { cordisContext, quietLogger, sandbox } from "./harness.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { adapterEntry } from "../dev-paths.mjs";
 
@@ -31,11 +31,13 @@ process.env.DSH_PI_AI_SETTINGS_FILE = WORK.file("settings.yaml");
 writeFileSync(process.env.DSH_PI_AI_SETTINGS_FILE, "llm-pi-ai:\n  providers: {}\n");
 delete process.env.DSH_PI_AI_CATALOG_REFRESH; // default policy: refresh a missing file
 const noop = () => {};
-const captured = {};
 const plugin = await import(pathToFileURL(PLUGIN).href);
-const { apply } = await import(pathToFileURL(ADAPTER).href);
+const { apply, Config } = await import(pathToFileURL(ADAPTER).href);
 plugin.apply({ get: () => undefined, inject: noop, logger: { debug: noop, info: console.log, warn: console.error, error: console.error } });
-apply({ get: () => undefined, inject: noop, logger: { debug: noop, info: noop, warn: noop, error: noop }, llm: { registerConfigurableProviders: () => ({ replace: noop }), registerModelDiscovery: noop, registerAdapter: (_routes, adapter) => { captured.adapter = adapter; return { replace: noop }; } } }, { providers: { probe: { api: "openai-responses", baseURL: "http://127.0.0.1:1/v1", models: [{ id: "probe/deepseek-v4.1-flash", name: "probe/deepseek-v4.1-flash" }] } } });
+const { ctx, captured } = cordisContext(quietLogger());
+const providers = { providers: { probe: { api: "openai-responses", baseURL: "http://127.0.0.1:1/v1", models: [{ id: "probe/deepseek-v4.1-flash", name: "probe/deepseek-v4.1-flash" }] } } };
+/* The adapter takes its resolved schema config (`.get()`), like every other suite. */
+apply(ctx, typeof Config === "function" ? Config(providers) : providers);
 
 console.log(`waiting for the plugin to write ${SNAPSHOT} (deadline ${String(Math.round(DEADLINE_MS / 1000))}s)`);
 const before = plugin.inspect("probe/deepseek-v4.1-flash");

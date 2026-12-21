@@ -20,7 +20,7 @@ import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { adapterEntry } from "../dev-paths.mjs";
-import { recordingLogger, sandbox, suite } from "./harness.mjs";
+import { cordisContext, recordingLogger, sandbox, suite } from "./harness.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ADAPTER = adapterEntry();
@@ -43,19 +43,10 @@ const { expect, ok, finish } = suite("hot snapshot");
 
 const providers = { providers: { probe: { displayName: "probe", api: "openai-responses", baseURL: "http://127.0.0.1:1/v1", models: [{ id: "acme/glm-5.3", name: "acme/glm-5.3" }, { id: "acme/brand-new-model", name: "acme/brand-new-model" }] } } };
 
-const captured = {};
 const { logger: quiet, warnings } = recordingLogger();
 const plugin = await import(pathToFileURL(PLUGIN).href);
 const { apply, Config } = await import(pathToFileURL(ADAPTER).href);
-const ctx = {
-	get: () => undefined,
-	inject: () => {},
-	on: () => {},
-	/* The adapter reads its settings namespace off the plugin fiber. */
-	fiber: { entry: { options: { id: "llm-pi-ai" } } },
-	logger: quiet,
-	llm: { registerConfigurableProviders: () => ({ replace: () => {} }), registerModelDiscovery: () => {}, registerAdapter: (_routes, adapter) => { captured.adapter = adapter; return { replace: () => {} }; } }
-};
+const { ctx, captured } = cordisContext(quiet);
 plugin.apply(ctx);
 apply(ctx, typeof Config === "function" ? Config(providers) : providers);
 const adapter = captured.adapter;

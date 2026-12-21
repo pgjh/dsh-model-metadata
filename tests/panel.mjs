@@ -129,7 +129,7 @@ expect("the bundle registers itself under the package's own name", [registration
 	expect("with English selected the approximate capacity is English", client.formatCapacity(123456), "~123K");
 	const english = client.readoutOf({ id: "gw/unknown", declared: {}, nearby: [{ id: "sibling-a" }, { id: "sibling-b" }] });
 	expect("and the sibling list is joined the English way", [english.includes("sibling-a, sibling-b"), english.includes("、")], [true, false]);
-	expect("with the field named in English too", english.includes("Capacity"), true);
+	expect("with the capacity fields named in English too", english.includes("context window") && english.includes("max output tokens"), true);
 	/*
 	 * The memo is the only thing keeping a keystroke in one row from re-rendering every
 	 * cell of the card, and it compares `choice` by identity — so the choice a row derives
@@ -181,6 +181,16 @@ expect("the bundle registers itself under the package's own name", [registration
 	expect("a second added row asks once more", client.reloadKeyFor(["probe/added", "probe/second"], known, "probe/added"), "probe/added\u0000probe/second");
 	expect("an empty editor asks for nothing", client.reloadKeyFor([], known, ""), "");
 	expect("rows with an empty id are not rows yet", client.reloadKeyFor(["", ""], known, ""), "");
+	/*
+	 * Unsaved rows (a new row, or a row renamed while its draft is still open) are
+	 * named to the host as repeated `draft=` parameters, which the host inspects
+	 * read-only. No drafts means the plain route URL, as before.
+	 */
+	const baseMatrixUrl = "/model-metadata/matrix?provider=panel-probe";
+	expect("drafts: no unsaved ids keeps the plain matrix URL", client.draftUrl(baseMatrixUrl, []), baseMatrixUrl);
+	expect("drafts: each unsaved id is appended encoded, including spaces and non-ASCII", client.draftUrl(baseMatrixUrl, ["probe/a b", "probe/中文", ""]), `${baseMatrixUrl}&draft=probe%2Fa%20b&draft=probe%2F%E4%B8%AD%E6%96%87`);
+	expect("drafts: a repeated id is requested once", client.draftUrl(baseMatrixUrl, ["probe/a", "probe/a"]), `${baseMatrixUrl}&draft=probe%2Fa`);
+	expect("drafts: the query stays within its byte budget", client.draftUrl(baseMatrixUrl, ["probe/ok", "x".repeat(6000)]), `${baseMatrixUrl}&draft=probe%2Fok`);
 
 	/* The fusion contract, held against the primitives the cells actually use: the
 	 * chain's verdict is reported, the capacity 容量 cannot show is spelled, and a
@@ -188,6 +198,7 @@ expect("the bundle registers itself under the package's own name", [registration
 	const matched = { id: "probe/glm-5.3", declared: {}, matched: { route: "zai", contextWindow: 1000000, maxTokens: 131072, reasoning: true, input: ["text", "image"] } };
 	const unmatchedRow = { id: "probe/qwen-3.8-max", declared: { reasoningEfforts: { low: "low" }, input: ["text"] }, matched: undefined };
 	expect("cells: the chain's verdict is reported incl. the capacity 容量 cannot show", client.readoutOf(matched), "自动匹配：zai · 1M / 输出 128K · 有推理等级 · 视觉");
+	expect("cells: the readout names the offered levels when the host supplies them", client.readoutOf({ id: "probe/glm-5.3", declared: {}, matched: { ...matched.matched, levels: ["off", "low", "high", "max"] } }), "自动匹配：zai · 1M / 输出 128K · 有推理等级（off / low / high / max） · 视觉");
 	expect("cells: a declared row says so, on top of the match", client.readoutOf({ id: "x", declared: { reasoningEfforts: { low: "low" }, input: ["text"] }, matched: matched.matched }), "自动匹配：zai · 1M / 输出 128K · 有推理等级 · 视觉 · 已声明推理等级 low · 已声明视觉 关闭");
 	expect("cells: an unmatched row says capacity must be typed into 容量", client.readoutOf(unmatchedRow).startsWith("无匹配"), true);
 	expect("cells: capacity provenance is named, so 容量's route default cannot mislead", [client.capacityText(matched.matched), client.readoutOf(unmatchedRow).startsWith("无匹配"), client.readoutOf(unmatchedRow).includes("容量")], ["1M / 输出 128K", true, true]);
@@ -236,15 +247,19 @@ expect("the bundle registers itself under the package's own name", [registration
 	 * is injected into. DSH 0.2.1 drew a row as `[id input, name input, 模型选项, 删除]`;
 	 * 0.2.2 prepends a drag handle and wraps both text inputs in <label>s, so the id input
 	 * stopped being the row's first child and every fused cell stopped mounting ("自动匹配
-	 * 不见了"). These two fixtures are the shapes, reduced to what the watcher reads.
+	 * 不见了"). DSH 0.3.0 folds each row into a `[data-row-key]` entry whose summary span
+	 * carries the id while folded and whose inputs only exist while unfolded. These
+	 * fixtures are the three shapes, reduced to what the watcher reads.
 	 */
 	const fakeElement = (tag, options = {}) => {
 		const node = {
 			tagName: tag.toUpperCase(),
 			children: options.children ?? [],
 			value: options.value,
+			textContent: options.text ?? "",
 			attributes: options.attributes ?? {},
-			parentElement: null
+			parentElement: null,
+			firstElementChild: null
 		};
 		node.getAttribute = (name) => (name in node.attributes ? node.attributes[name] : null);
 		node.hasAttribute = (name) => name in node.attributes;
@@ -264,11 +279,13 @@ expect("the bundle registers itself under the package's own name", [registration
 			return hits;
 		};
 		for (const child of node.children) child.parentElement = node;
+		node.firstElementChild = node.children[0] ?? null;
 		return node;
 	};
 	const fakeMatches = (node, selector) => {
 		if (selector === "button[aria-expanded]") return node.tagName === "BUTTON" && node.hasAttribute("aria-expanded");
 		if (selector === `[${client.CELL_ATTR}]`) return node.hasAttribute(client.CELL_ATTR);
+		if (selector === "[data-row-key]") return node.hasAttribute("data-row-key");
 		if (selector === 'input[type="text"]') return node.tagName === "INPUT" && node.getAttribute("type") === "text";
 		throw new Error(`the fake DOM does not know the selector "${selector}"`);
 	};
@@ -294,11 +311,64 @@ expect("the bundle registers itself under the package's own name", [registration
 	const modernEntry = fakeElement("div", { children: [modernRow, fakeElement("div", { children: [fakeElement("fieldset")] }), ourCell] });
 	const modernCard = fakeElement("li", { children: [modernEntry] });
 
+	/* DSH 0.3.0, folded: [data-row-key] entry -> grip span + row grid -> summary + toggle + delete. */
+	const folded30Id = fakeElement("span", { text: "cpa/model-folded" });
+	const folded30Toggle = fakeElement("button", { attributes: { "aria-expanded": "false", "aria-label": "模型选项 1" } });
+	const folded30Row = fakeElement("div", { children: [
+		fakeElement("div", { children: [folded30Id] }),
+		folded30Toggle,
+		fakeElement("button", { attributes: { "aria-label": "删除模型 1" } })
+	] });
+	const folded30Entry = fakeElement("div", { attributes: { "data-row-key": "0" }, children: [
+		fakeElement("span", { attributes: { "aria-hidden": "true" } }),
+		folded30Row
+	] });
+	const folded30Card = fakeElement("li", { children: [folded30Entry] });
+
+	/* DSH 0.3.0, unfolded: labels with the inputs, the advanced grid, and the same toggle. */
+	const expanded30Id = fakeElement("input", { attributes: { type: "text" }, value: "cpa/model-expanded" });
+	const expanded30Toggle = fakeElement("button", { attributes: { "aria-expanded": "true", "aria-label": "模型选项 2" } });
+	const expanded30Row = fakeElement("div", { children: [
+		fakeElement("label", { children: [expanded30Id] }),
+		fakeElement("label", { children: [fakeElement("input", { attributes: { type: "text" }, value: "" })] }),
+		expanded30Toggle,
+		fakeElement("button", { attributes: { "aria-label": "删除模型 2" } }),
+		fakeElement("div", { children: [fakeElement("label", { children: [fakeElement("input", { attributes: { type: "text", inputMode: "numeric" } })] })] })
+	] });
+	const expanded30Entry = fakeElement("div", { attributes: { "data-row-key": "1" }, children: [expanded30Row] });
+	const expanded30Card = fakeElement("li", { children: [expanded30Entry] });
+
+	/* A folded row whose id has not been typed yet: the summary shows a placeholder marked
+	 * with data-unnamed, which must not be read as a model id. */
+	const unnamed30Row = fakeElement("div", { children: [
+		fakeElement("div", { children: [fakeElement("span", { attributes: { "data-unnamed": "true" }, text: "模型 ID" })] }),
+		fakeElement("button", { attributes: { "aria-expanded": "false" } }),
+		fakeElement("button")
+	] });
+
+	/* A fold section's own aria-expanded toggle sits outside every [data-row-key] entry. */
+	const foldSectionToggle = fakeElement("button", { attributes: { "aria-expanded": "true" } });
+	const foldSectionCard = fakeElement("li", { children: [
+		fakeElement("section", { children: [fakeElement("div", { children: [foldSectionToggle] })] }),
+		folded30Entry,
+		expanded30Entry
+	] });
+
 	expect("rows: 0.2.1's row is still one row, and the id is its first cell", [client.rowToggles(legacyCard).length, client.idInputOf(legacyRow).value, client.readoutOnlyRow(legacyRow)], [1, "probe/legacy", false]);
 	expect("rows: a row's own disclosure is the one it carries, not ours", client.rowToggles(legacyCard)[0] === legacyToggle, true);
 	expect("rows: 0.2.2's row is found too, with the id inside its label", [client.rowToggles(modernCard).length, client.idInputOf(modernRow).value], [1, "qwenclaw/deepseek-v4-flash-0731"]);
 	expect("rows: every card of the editor is searched, not just the first row", client.rowToggles(fakeElement("li", { children: [legacyEntry, modernEntry] })).length, 2);
 	expect("rows: a row without a text input is not a model row", client.idInputOf(fakeElement("div", { children: [fakeElement("button")] })), null);
+	/* 0.3.0: folded and unfolded rows are both model rows; the fold-section toggle is not,
+	 * and an id is read from the summary while folded or from the input while unfolded. */
+	expect("rows: 0.3.0's folded row is found and its id comes from the summary", [client.rowToggles(folded30Card).length, client.rowToggles(folded30Card)[0] === folded30Toggle, client.rowIdOf(folded30Row)], [1, true, { id: "cpa/model-folded", input: null }]);
+	expect("rows: 0.3.0's unfolded row keeps its id input", [client.rowToggles(expanded30Card).length, client.rowIdOf(expanded30Row).id, client.rowIdOf(expanded30Row).input === expanded30Id], [1, "cpa/model-expanded", true]);
+	expect("rows: a 0.3.0 card finds both rows, folded first, and ignores the fold-section toggle", [client.rowToggles(foldSectionCard).length, client.rowToggles(foldSectionCard)[0] === folded30Toggle, client.rowToggles(foldSectionCard)[1] === expanded30Toggle], [2, true, true]);
+	expect("rows: an untyped folded row's placeholder is not a model id", client.rowIdOf(unnamed30Row).id, "");
+	expect("rows: 0.3.0 draws its own controls too, so both row shapes ask for the readout only", [client.readoutOnlyRow(folded30Row), client.readoutOnlyRow(expanded30Row), client.readoutOnlyRow(legacyRow)], [true, true, false]);
+	/* The 0.3.0 entry is a four-column grid: the readout has to span it, or it sits in the
+	 * first column only (which is what it did before this build was recognised). */
+	expect("rows: the readout spans every column of the entry grid", client.Cell({ row: bareRow, choice: client.initialChoice(bareRow), classes: {}, message: undefined, busy: false, readoutOnly: true, dirty: false, onChoice: () => {}, onCommit: () => {} })?.props?.style?.gridColumn, "1 / -1");
 	/* 0.2.2 draws its own 推理等级/输入类型 controls, saved by the editor's own 保存: the
 	 * cell must report the verdict and draw nothing that would be a second control for
 	 * the same stored field. */
@@ -358,6 +428,7 @@ if (routes.length === 1) {
 	expect("the payload lists the configured route", payload.routes.map((route) => route.route), ["panel-probe"]);
 	expect("the payload lists its models", payload.routes[0].models.map((row) => row.id), ["probe/glm-5.3", "probe/app-auto"]);
 	expect("a matched model reports its verdict", payload.routes[0].models[0].matched.route, "zai");
+	expect("a matched model reports the levels it offers, max included when the catalog has it", payload.routes[0].models[0].matched.levels, ["low", "high", "max"]);
 	expect("an unmatched model reports nothing to report", payload.routes[0].models[1].matched, undefined);
 	/* A card asks for its own route only. */
 	const one = { end: (body) => { one.body = body; }, writeHead: (status, headers) => { one.status = status; one.headers = headers; } };
@@ -366,6 +437,26 @@ if (routes.length === 1) {
 	const none = { end: (body) => { none.body = body; }, writeHead: () => {} };
 	routes[0].handler({ method: "GET", url: "/model-metadata/matrix?provider=absent" }, none);
 	expect("an unknown route returns an empty list, not the other routes' data", JSON.parse(none.body).routes, []);
+	/*
+	 * A card showing an unsaved row (just added or renamed) sends `draft=<id>` for
+	 * the ids the stored configuration cannot answer for. The host inspects them
+	 * read-only and appends them to that route only; an id already stored is not
+	 * duplicated, and a request without drafts is unaffected.
+	 */
+	const draft = { end: (body) => { draft.body = body; }, writeHead: (status, headers) => { draft.status = status; draft.headers = headers; } };
+	routes[0].handler({ method: "GET", url: "/model-metadata/matrix?provider=panel-probe&draft=probe%2Fglm-5.3&draft=probe%2Fgpt-5.4&draft=probe%2Fgpt-5.4" }, draft);
+	const draftPayload = JSON.parse(draft.body);
+	expect("a draft id is answered under the requested route, without duplicating a stored id", draftPayload.routes[0].models.map((row) => row.id), ["probe/glm-5.3", "probe/app-auto", "probe/gpt-5.4"]);
+	expect("the draft row reports what the catalog knows for its name", [draftPayload.routes[0].models[2].matched?.route, draftPayload.routes[0].models[2].stored, draftPayload.routes[0].models[2].declared], ["openai", { id: "probe/gpt-5.4" }, {}]);
+	const absentDraft = { end: (body) => { absentDraft.body = body; }, writeHead: () => {} };
+	routes[0].handler({ method: "GET", url: "/model-metadata/matrix?provider=absent&draft=probe%2Fgpt-5.4" }, absentDraft);
+	expect("a draft id cannot make an unconfigured route appear", JSON.parse(absentDraft.body).routes, []);
+	const protoDraft = { end: (body) => { protoDraft.body = body; }, writeHead: () => {} };
+	routes[0].handler({ method: "GET", url: "/model-metadata/matrix?provider=__proto__&draft=probe%2Fgpt-5.4" }, protoDraft);
+	expect("a draft id cannot target a prototype key as a route", JSON.parse(protoDraft.body).routes, []);
+	const clean = { end: (body) => { clean.body = body; }, writeHead: () => {} };
+	routes[0].handler({ method: "GET", url: "/model-metadata/matrix?provider=panel-probe" }, clean);
+	expect("a request without drafts still answers only the stored rows (the draft is not cached into it)", JSON.parse(clean.body).routes[0].models.map((row) => row.id), ["probe/glm-5.3", "probe/app-auto"]);
 	const refused = { end: () => { refused.ended = true; }, writeHead: (status) => { refused.status = status; } };
 	routes[0].handler({ method: "POST" }, refused);
 	expect("the route refuses anything but GET/HEAD", refused.status, 405);

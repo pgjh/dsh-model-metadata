@@ -38,18 +38,31 @@ const route = {
 	baseURL: "http://127.0.0.1:1/v1",
 	models: [
 		{ id: "probe/glm-5.3", name: "probe/glm-5.3" },
-		{ id: "probe/gpt-5.4", name: "probe/gpt-5.4", contextWindow: 64000, reasoningEfforts: false }
+		{ id: "probe/gpt-5.4", name: "probe/gpt-5.4", contextWindow: 64000, reasoningEfforts: false },
+		/* Declared by a command-line overlay only: `user` below lacks its contextWindow. */
+		{ id: "probe/overlay/glm-5.3", name: "probe/overlay/glm-5.3", contextWindow: 50000 }
 	]
 };
 const providers = { providers: { probe: route } };
 
-/* What `settings.describe()` reports for a profile patch that declares the route. */
-const settingsDocument = { providers: { probe: route } };
+/*
+ * What `settings.describe()` reports on DSH 0.3.0: `user` is the profile override,
+ * `value` is the effective config (which also contains command-line overlay
+ * declarations and schema-materialized fields such as `input: []`), `base` is the
+ * layer beneath. The overlay declares 50000 for probe/overlay/glm-5.3 while the
+ * profile override does not; the materialized empty input must not read as a
+ * declaration (gpt-5.4 should still borrow images from the catalog).
+ */
+const userDocument = { providers: { probe: { ...route, models: route.models.map((entry) => (entry.id === "probe/overlay/glm-5.3" ? { id: entry.id, name: entry.name } : entry)) } } };
+const effectiveDocument = { providers: { probe: { ...route, models: route.models.map((entry) => ({ ...entry, input: [] })) } } };
+WORK.write("profile-patch.yml", "[]\n");
+WORK.write("overlay.yml", "[]\n");
+WORK.write("cordis.patch.yml", "[]\n");
 const settings = {
 	configure: () => () => {},
 	describe: (options) => {
 		settings.describeOptions = options;
-		return [{ ns: "llm-pi-ai", revision: 7, user: settingsDocument }];
+		return [{ ns: "llm-pi-ai", revision: 7, user: userDocument, value: effectiveDocument, base: { providers: {} } }];
 	},
 	describeOptions: undefined
 };
@@ -67,10 +80,13 @@ function cordisContext(logger) {
 		ctx: {
 			get: () => undefined,
 			on: noop,
+			/* DSH 0.3.0's adapter registers its provider registry through this. */
+			reflect: { provide: noop },
 			/* The adapter reads its settings namespace off the plugin fiber. */
 			fiber: { entry: { options: { id: "llm-pi-ai" } } },
 			inject: (names, callback) => {
 				if (names.includes("settings")) callback({ settings, effect });
+				if (names.includes("profileContext")) callback({ profileContext: { patchPath: WORK.file("profile-patch.yml"), home: WORK.dir, overlayPaths: [WORK.file("overlay.yml")] } });
 				if (names.includes("webServer")) callback({ effect, webServer: { register: (panel) => { captured.panel = panel; return noop; } } });
 			},
 			logger,
@@ -94,6 +110,7 @@ apply(ctx, typeof Config === "function" ? Config(providers) : providers);
 const adapter = captured.adapter;
 
 const model = adapter.current().models.getModel("probe", "probe/gpt-5.4");
+const overlayModel = adapter.current().models.getModel("probe", "probe/overlay/glm-5.3");
 const info = await adapter.resolveModel("probe", "probe/gpt-5.4");
 
 /* One catalog row to compare the borrowed half against: the route the plugin ranks first. */
@@ -113,14 +130,21 @@ const { expect, ok, finish } = suite("settings service");
 expect("a declaration reported by the settings service wins over the catalog", model.contextWindow, 64000);
 expect("an undeclared output cap is still borrowed", Number.isInteger(model.maxTokens) && model.maxTokens > 0, true);
 expect("a declared reasoning opt-out is honored", info.reasoning, undefined);
+expect("a context window declared only by an overlay still wins over the catalog", overlayModel?.contextWindow, 50000);
 ok("the service was asked to redact credentials", settings.describeOptions?.redactSecrets === true);
 expect("the panel lists the configured route", matrix.routes.map((entry) => entry.route), ["probe"]);
-expect("the panel lists every model", matrix.routes[0]?.models?.length, 2);
+expect("the panel lists every model", matrix.routes[0]?.models?.length, 3);
 expect("the panel reports the declaration the service reported", matrix.routes[0]?.models?.[1]?.declared?.contextWindow, 64000);
+expect("the panel reports the overlay declaration too", matrix.routes[0]?.models?.[2]?.declared?.contextWindow, 50000);
+expect("a schema-materialized empty input is not reported as a declaration", [matrix.routes[0]?.models?.[1]?.declared?.input, matrix.routes[0]?.models?.[2]?.declared?.input], [undefined, undefined]);
 expect("the panel answers 200", status, 200);
 if (catalog !== undefined) {
 	const row = (catalog.getBuiltinModels("openai") ?? []).find((entry) => entry.id === "gpt-5.4");
-	if (row !== undefined) expect("the borrowed cap is the catalog's", model.maxTokens, row.maxTokens);
+	if (row !== undefined) {
+		expect("the borrowed cap is the catalog's", model.maxTokens, row.maxTokens);
+		const expectedInput = (row.input ?? []).filter((modality) => modality === "text" || modality === "image");
+		expect("an empty materialized input does not stop image borrowing", model.input, expectedInput);
+	}
 }
 
 WORK.clean();

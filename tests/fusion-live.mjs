@@ -2,19 +2,22 @@
 /**
  * fusion-live.mjs — the live regression gate for the fused model-row cell.
  *
- * Exits 0 only when the real Web UI (DSH 0.2.2-rc.1) mounts at least one
- * [data-model-metadata-cell] INSIDE AN EXPANDED model row and that cell's
- * readout carries 自动匹配 / 无匹配 (Auto-matched / no match). Exits 2 in every
- * other case — no navigation, no cards, no rows, no cell, or a cell whose
- * readout is missing — so a broken build can never pass by silence.
+ * Exits 0 only when the real Web UI mounts at least one [data-model-metadata-cell]
+ * inside an expanded model row, mounts readout cells for folded rows before any
+ * row is expanded (DSH 0.3.0 folds every row), and the readout carries
+ * 自动匹配 / 无匹配 (Auto-matched / no match). Exits 2 in every other case — no
+ * navigation, no cards, no rows, no cell, or a cell whose readout is missing —
+ * so a broken build can never pass by silence.
  *
  *   node tests/fusion-live.mjs --url "http://127.0.0.1:3080/?token=…" [--card cpa] [--out .shots/fusion-live.png]
  *
- * Navigation is the 0.2.2 path: button[aria-label="账号菜单"] → 设置 → the
- * role=dialog's 模型 nav → a provider card's 编辑 → its 自定义设置 summary (custom
- * providers such as cpa hide their rows there) → the first row's 模型选项 N
- * disclosure. The shared CDP driver is tests/cdp.mjs; the Chromium profile is
- * tests/.browser-profile; no other dependency is used.
+ * Navigation is the 0.2.2+ path: button[aria-label="账号菜单"] → 设置 → the
+ * role=dialog's 模型 nav → a provider card's 编辑 → its 自定义设置 summary on builds
+ * that still have one (0.3.0 shows custom providers' rows directly) → the first
+ * row's 模型选项 N disclosure. Row toggles are recognised structurally on 0.3.0
+ * (`[data-row-key]` entries) so the tool also works in English. The shared CDP
+ * driver is tests/cdp.mjs; the Chromium profile is tests/.browser-profile; no
+ * other dependency is used.
  */
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -85,7 +88,11 @@ const scan = await evaluate(`(async () => {
 	const isRowToggle = (toggle) => {
 		if (toggle.closest("[" + ATTR + "]") !== null) return false;
 		if (toggle.getAttribute("aria-haspopup") === "menu") return false;
-		if (/模型选项/u.test(toggle.getAttribute("aria-label") ?? "")) return true;
+		/* DSH 0.3.0: every model row is a [data-row-key] entry, and its own toggle sits
+		 * directly in the row grid inside it. Fold-section toggles have no such ancestor. */
+		const entry = toggle.closest("[data-row-key]");
+		if (entry !== null) return toggle.parentElement?.parentElement === entry;
+		if (/模型选项|Model options/u.test(toggle.getAttribute("aria-label") ?? "")) return true;
 		return toggle.parentElement?.querySelector("input") !== null;
 	};
 	const squash = (text) => String(text ?? "").replace(/\\s+/gu, " ").trim();
@@ -93,7 +100,7 @@ const scan = await evaluate(`(async () => {
 	let pass = null;
 	for (const card of ordered.slice(0, 6)) {
 		const rows = [];
-		const result = { label: squash(card.textContent).slice(0, 60), rows: 0, expandedRows: 0, cells: 0, readout: null };
+		const result = { label: squash(card.textContent).slice(0, 60), rows: 0, cellsBeforeExpand: 0, expandedRows: 0, cells: 0, readout: null };
 		const edit = [...card.querySelectorAll("button")].find((button) => button.textContent.trim() === "编辑");
 		if (edit === undefined) { tried.push(result); continue; }
 		edit.click();
@@ -103,12 +110,15 @@ const scan = await evaluate(`(async () => {
 		await sleep(300);
 		let toggles = [...card.querySelectorAll("button[aria-expanded]")].filter(isRowToggle);
 		result.rows = toggles.length;
+		/* Readout cells have to exist before any click: 0.3.0 shows every row folded,
+		 * and a fix that only mounts after unfolding leaves the page looking dead. */
+		result.cellsBeforeExpand = card.querySelectorAll("[" + ATTR + "]").length;
 		if (toggles[0] !== undefined) { toggles[0].click(); await sleep(900); }
 		toggles = [...card.querySelectorAll("button[aria-expanded]")].filter(isRowToggle);
 		const expanded = toggles.filter((toggle) => toggle.getAttribute("aria-expanded") === "true");
 		result.expandedRows = expanded.length;
 		for (const toggle of expanded) {
-			const entry = toggle.closest("[class*=modelEntry]") ?? toggle.parentElement?.parentElement ?? null;
+			const entry = toggle.closest("[data-row-key]") ?? toggle.closest("[class*=modelEntry]") ?? toggle.parentElement?.parentElement ?? null;
 			if (entry === null) continue;
 			for (const cell of entry.querySelectorAll("[" + ATTR + "]")) {
 				rows.push({
@@ -140,11 +150,13 @@ if (out !== undefined) {
 }
 
 const readoutOk = (scan?.tried ?? []).some((card) => (card.observed ?? []).some((row) => /自动匹配|无匹配|Auto-matched/iu.test(row.readout)));
+const cellsBeforeExpand = (scan?.tried ?? []).reduce((total, card) => total + (card.cellsBeforeExpand ?? 0), 0);
 const summary = {
 	url,
 	nav,
-	cards: (scan?.tried ?? []).map((card) => ({ label: card.label, rows: card.rows, expandedRows: card.expandedRows, cells: card.cells, readout: card.readout })),
+	cards: (scan?.tried ?? []).map((card) => ({ label: card.label, rows: card.rows, cellsBeforeExpand: card.cellsBeforeExpand, expandedRows: card.expandedRows, cells: card.cells, readout: card.readout })),
 	readouts: (scan?.tried ?? []).flatMap((card) => (card.observed ?? []).map((row) => row.readout)).filter((text) => text.length > 0),
+	cellsBeforeExpand,
 	cellsMounted: (scan?.tried ?? []).reduce((total, card) => total + card.cells, 0),
 	readoutOk,
 	errorBoundaryText: null,
@@ -156,11 +168,12 @@ summary.errorBoundaryText = await evaluate("document.body.innerText.includes('�
 console.log(JSON.stringify(summary, null, 2));
 session.close();
 
-/* 3. The gate: exit 0 only on a mounted cell with a match/no-match readout. */
-if (readoutOk) {
+/* 3. The gate: exit 0 only on a mounted folded-row cell, an expanded-row cell, and a
+ * match/no-match readout. */
+if (readoutOk && cellsBeforeExpand > 0) {
 	const readout = summary.readouts.find((text) => /自动匹配|无匹配|Auto-matched/iu.test(text));
-	console.log(`FUSION-LIVE ok: ${String(summary.cellsMounted)} cell(s) mounted, readout "${readout}"`);
+	console.log(`FUSION-LIVE ok: ${String(cellsBeforeExpand)} cell(s) before expanding, ${String(summary.cellsMounted)} in an expanded row, readout "${readout}"`);
 	process.exit(0);
 }
-console.log(`FUSION-LIVE negative: ${String(summary.cellsMounted)} cell(s) mounted, readout ${readoutOk ? "present" : "missing"}; nav=${JSON.stringify(nav)}`);
+console.log(`FUSION-LIVE negative: ${String(cellsBeforeExpand)} folded cell(s), ${String(summary.cellsMounted)} expanded cell(s), readout ${readoutOk ? "present" : "missing"}; nav=${JSON.stringify(nav)}`);
 process.exit(2);

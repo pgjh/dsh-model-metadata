@@ -14,20 +14,24 @@
  * bottom-left 账号菜单 popup, so the way in is: click button[aria-label="账号菜单"],
  * click 设置 in that popup, wait for the role=dialog, then click 模型 in its nav.
  *
- * The models editor's rows changed shape too: the grid holding a row's 容量
- * disclosure no longer starts with the id input (a drag handle now precedes it),
- * so this tool identifies a row by the disclosure's own aria-label (模型选项 N),
- * with "the toggle's grid holds a text input" as the build-independent fallback.
- * A custom provider such as `cpa` keeps its rows behind the 自定义设置 summary,
- * which is opened before the first row is expanded.
+ * The model rows keep changing shape: 0.2.2 wrapped the id/name inputs in labels
+ * and prepended a drag handle, and 0.3.0 folds each row into a one-line summary
+ * that only shows its inputs when unfolded. This tool therefore identifies a row
+ * structurally: on 0.3.0 each entry is a `[data-row-key]` element whose toggle is
+ * a direct child of the row grid; on older builds the row is the grid holding the
+ * id input. A custom provider such as `cpa` keeps its rows behind the 自定义设置
+ * summary on older builds (0.3.0 shows them directly), opened before the first
+ * row is expanded.
  *
  * It reports which navigation steps clicked, which provider cards were tried,
  * how many rows each has, whether [data-model-metadata-cell] mounted, each
  * cell's exact text and placement inside its modelEntry, DSH's own expanded-row
  * controls (推理等级 / 输入类型), the bundle fetch, console/page errors, and
  * (with --out) a screenshot. The verdict is the exit code: 0 only when the
- * bundle was fetched, at least one cell mounted inside an expanded row, and its
- * readout carries 自动匹配 / 无匹配 (Auto-matched / no match); 2 otherwise.
+ * bundle was fetched, at least one cell mounted before any row was expanded
+ * (0.3.0 folds every row, so the readout must not wait for a click), at least one
+ * cell mounted inside an expanded row, and a readout carries 自动匹配 / 无匹配
+ * (Auto-matched / no match); 2 otherwise.
  *
  * The page is driven through the shared CDP helper (`tests/cdp.mjs`).
  */
@@ -126,11 +130,15 @@ const scan = await evaluate(`(async () => {
 		if (toggle.closest("[" + ATTR + "]") !== null) return false;
 		/* Our own pickers carry aria-expanded as well; the menu hint tells them apart. */
 		if (toggle.getAttribute("aria-haspopup") === "menu") return false;
-		if (/模型选项/u.test(toggle.getAttribute("aria-label") ?? "")) return true;
-		/* Fallback for a build without that label: the row's grid holds its id input. */
+		/* DSH 0.3.0: every model row is a [data-row-key] entry, and its own toggle sits
+		 * directly in the row grid inside it. Fold-section toggles have no such ancestor. */
+		const entry = toggle.closest("[data-row-key]");
+		if (entry !== null) return toggle.parentElement?.parentElement === entry;
+		if (/模型选项|Model options/u.test(toggle.getAttribute("aria-label") ?? "")) return true;
+		/* Fallback for an older build without that label: the row's grid holds its id input. */
 		return toggle.parentElement?.querySelector("input") !== null;
 	};
-	const entryOf = (toggle) => toggle.closest("[class*=modelEntry]") ?? toggle.parentElement?.parentElement ?? null;
+	const entryOf = (toggle) => toggle.closest("[data-row-key]") ?? toggle.closest("[class*=modelEntry]") ?? toggle.parentElement?.parentElement ?? null;
 	const describe = (node) => node === null || node === undefined
 		? null
 		: { tag: node.tagName.toLowerCase(), cls: String(node.className ?? "").slice(0, 80) };
@@ -190,7 +198,7 @@ const scan = await evaluate(`(async () => {
 			hasInputType: advanced === null ? null : /输入类型/u.test(advanced.textContent)
 		};
 		result.observed = [...card.querySelectorAll("[" + ATTR + "]")].slice(0, 3).map((cell) => {
-			const entry = cell.closest("[class*=modelEntry]") ?? cell.parentElement;
+			const entry = cell.closest("[data-row-key]") ?? cell.closest("[class*=modelEntry]") ?? cell.parentElement;
 			const children = entry === null ? [] : [...entry.children];
 			const kinds = children.map((node) =>
 				node.hasAttribute(ATTR) ? "cell"
@@ -199,7 +207,8 @@ const scan = await evaluate(`(async () => {
 			const ownLabel = (node) => node.getAttribute("aria-label") ?? null;
 			/* The row grid inside its entry: the child that is not our cell and holds a
 			 * disclosure button. Its first text input is the row's id (0.2.2 wraps both
-			 * inputs in <label>s, so the id attribute is not guaranteed). */
+			 * inputs in <label>s, so the id attribute is not guaranteed); a folded 0.3.0
+			 * row has no input at all and carries the id in its summary span instead. */
 			const rowGrid = children.find((node) => !node.hasAttribute(ATTR) && node.querySelector("button[aria-expanded]") !== null) ?? null;
 			return {
 				/* The readout-only cell (0.2.2+) draws a plain <p>; the picker cell draws one with
@@ -217,7 +226,8 @@ const scan = await evaluate(`(async () => {
 					cellIndex: children.indexOf(cell)
 				},
 				row: {
-					id: (rowGrid?.querySelector('input[id]') ?? rowGrid?.querySelector('input[type="text"]'))?.value ?? null,
+					id: (rowGrid?.querySelector('input[id]') ?? rowGrid?.querySelector('input[type="text"]'))?.value
+						?? rowGrid?.querySelector('[class*=modelSummaryId]')?.textContent?.trim() ?? null,
 					expanded: expandedEntry !== null && entry === expandedEntry,
 					toggleAria: expanded[0] === undefined ? null : ownLabel(expanded[0])
 				}
@@ -267,6 +277,7 @@ const cells = (scan?.cards ?? []).flatMap((card) => card.observed);
 const allReadoutTexts = (scan?.cards ?? []).flatMap((card) => card.readoutsAll ?? []);
 const readoutOk = allReadoutTexts.some((text) => /自动匹配|无匹配|Auto-matched/iu.test(text));
 const cardsWithCells = (scan?.cards ?? []).filter((card) => card.cellsInExpandedRow > 0);
+const readoutBeforeExpand = (scan?.cards ?? []).reduce((total, card) => total + (card.cellsBeforeExpand ?? 0), 0);
 
 const report = {
 	url,
@@ -279,6 +290,7 @@ const report = {
 	},
 	cells: {
 		strayWhileClosed,
+		readoutBeforeExpand,
 		rowsWithCells: cardsWithCells.length,
 		mountedInExpandedRow: cardsWithCells.reduce((total, card) => total + card.cellsInExpandedRow, 0),
 		observed: cells,
@@ -308,8 +320,8 @@ session.close();
  * would report it as a success to whoever called the tool.
  */
 const mounted = report.cells.mountedInExpandedRow;
-const proved = report.bundle.fetched.length > 0 && mounted > 0 && readoutOk;
+const proved = report.bundle.fetched.length > 0 && readoutBeforeExpand > 0 && mounted > 0 && readoutOk;
 console.log(proved
-	? `VERDICT ok: ${String(mounted)} fused cell(s) mounted in an expanded row, readout ${allReadoutTexts.filter((text) => /自动匹配|无匹配|Auto-matched/iu.test(text)).slice(0, 4).map((text) => `"${text}"`).join(" | ")}`
-	: `VERDICT negative: ${String(report.bundle.fetched.length)} bundle fetch(es), ${String(mounted)} cell(s) in an expanded row, readout ${readoutOk ? "present" : "missing"}`);
+	? `VERDICT ok: ${String(readoutBeforeExpand)} fused cell(s) before expanding, ${String(mounted)} in an expanded row, readout ${allReadoutTexts.filter((text) => /自动匹配|无匹配|Auto-matched/iu.test(text)).slice(0, 4).map((text) => `"${text}"`).join(" | ")}`
+	: `VERDICT negative: ${String(report.bundle.fetched.length)} bundle fetch(es), ${String(readoutBeforeExpand)} cell(s) before expanding (folded rows), ${String(mounted)} in an expanded row, readout ${readoutOk ? "present" : "missing"}`);
 if (!proved) process.exitCode = 2;
