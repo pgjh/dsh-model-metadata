@@ -255,18 +255,23 @@ expect("plugin: and does not borrow the qualified model's", rowOf(plugin, "probe
 expect("plugin: the models.dev tier covers a model no bundled catalog has", rowOf(plugin, "probe/zephyr-9-pro").contextWindow, 900000);
 /*
  * models.dev says a model reasons but carries no level table. A date-suffixed
- * DeepSeek alias known only to models.dev (`deepseek-v4.1-flash-1214`) keeps the
- * winning models.dev numbers, but its levels come from the release-tag-insensitive
- * family donor on the official route (`DeepSeek-V41-Flash`) — max included.
+ * DeepSeek alias known only to models.dev keeps the winning models.dev numbers,
+ * but its levels come from the release-tag-insensitive family donor on the
+ * official route (`DeepSeek-V41-Flash`) — max included.
+ *
+ * The alias is synthetic because pi-ai 1.11.0 (DSH 0.4) began cataloguing
+ * `deepseek-v4.1-flash-1214` itself; that name now resolves from the bundled
+ * catalog, so a suffix no bundled route carries is needed to exercise the
+ * models.dev-only donor path.
  */
 const donorDir = mkdtempSync(join(tmpdir(), "dsh-mm-donor-"));
 try {
 	const donorSnapshot = join(donorDir, "snapshot.json");
 	writeFileSync(donorSnapshot, JSON.stringify({ fetchedAt: new Date().toISOString(), source: "test", providers: 1, count: 1, models: {
-		"deepseek-v4.1-flash-1214": { provider: "deepseek", name: "DeepSeek V4.1 Flash 1214", contextWindow: 1048576, maxTokens: 393216, input: ["text", "image"], reasoning: true }
+		"deepseek-v4.1-flash-9999": { provider: "deepseek", name: "DeepSeek V4.1 Flash 9999", contextWindow: 1048576, maxTokens: 393216, input: ["text", "image"], reasoning: true }
 	} }));
 	const donor = run(["--source", ADAPTER, "--plugin", PLUGIN], { DSH_PI_AI_CATALOG_SNAPSHOT: donorSnapshot });
-	const donorRow = rowOf(donor, "probe/deepseek-v4.1-flash-1214");
+	const donorRow = rowOf(donor, "probe/deepseek-v4.1-flash-9999");
 	expect("models.dev-only DeepSeek date alias keeps its matched numbers", [donorRow.contextWindow, donorRow.maxTokens, donorRow.input], [1048576, 393216, ["text", "image"]]);
 	expect("and borrows the official route's levels, max included", donorRow.reasoning, ["off", "low", "high", "max"]);
 } finally {

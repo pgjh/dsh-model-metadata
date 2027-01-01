@@ -2,6 +2,32 @@
 
 这里记的是**用户能看到的变化**，倒序排列。历史更细的改动见 git 提交记录。
 
+## 0.4.0
+
+适配 DSH 0.4.0-rc.2（当前运行版本）。
+
+### 兼容
+
+- **支持 DSH 0.4.0-rc.2**：`engines.dsh` 增加 `^0.4.0-rc.2`（0.1.x / 0.2.x / 0.3.x 的旧范围保留），版本号升到 0.4.0。运行中的 DSH 0.4.0-rc.2 按新范围直接放行，不再需要这个插件的版本豁免。
+- **客户端关联服务键兼容 0.4 与旧版**：DSH 0.4.0 把关联服务键从 `remote.settings` 改成 `remote:settings`（运行时仍会把 `.` 规范化成 `:` 的兼容层是临时的）。客户端插件不再把任一种拼写写死在 `inject` 里，而是在读到设置命名空间时通过 `ctx.get()` 依次尝试 `remote:settings` 与 `remote.settings`，所以 0.4.0 和 0.3.x 都能激活；`exports.inject` 为 `["slots", "remote", "locale"]`。0.4.0 上正常只走结论行、不需要这个命名空间；旧版上的「写入」路径照旧工作。
+- **DSH 0.4.0 的模型行仍沿用 0.3.0 的结构**：外层是 `[data-row-key]`，里面是行网格（折叠时显示摘要，展开时显示字段和 `modelAdvanced`），所以结论行继续挂在每一行上、折着可见、展开后横跨整列；`settings.models.provider-card` 这个 seat 及其 `provider` owner props 没有变化。
+- **pi-ai 1.11/1.12 目录变更**：DSH 0.4 把 pi-ai 升到 1.11（本机解析到 1.12.0），删除了 57 个聊天模型条目、调整了部分容量，并新收录了 `deepseek-v4.1-flash-1214` 等型号。插件「官方路由 → 内置 pi-ai 目录 → opencode → models.dev」的顺序没变，所以这个日期别名现在由内置目录先回答；只有 models.dev 认识、没有档位表的日期别名仍会按家族名到官方 DeepSeek 路由借档位。`verify.mjs` 的 donor 场景改用内置目录没有的合成日期后缀 `deepseek-v4.1-flash-9999`，以免把测试绑在 pi-ai 是否收录某个真实日期上。
+
+### 测试
+
+- 无头套件在 0.4.0-rc.2 上全绿：`node verify.mjs` 81/81；`tests/panel.mjs` 135/135（新增 `remote.settings` / `remote:settings` 两种键名的解析断言）；`tests/unit.mjs` 95/95、`tests/install-plugin.mjs` 134/134、`tests/refresh-policy.mjs` 44/44、`tests/settings-service.mjs` 13/13、`tests/wire-effort.mjs` 12/12、`tests/hot-snapshot.mjs` 11/11、`tests/hot-add-model.mjs` 5/5。
+- `tests/panel.mjs` 的模型行替身补上 0.4.0 的 `data-expanded` 标记，并注明 0.3.0 与 0.4.0 共用这套折叠行结构。
+- `test-fallback.mjs` 的诊断示例同步改用合成日期后缀。
+
+### 文档
+
+- README 的支持范围、界面说明、容量与档位来源、FAQ、开发表更新到 0.4.0；新增「升级 DSH 0.4 后匹配结果变了」的说明。
+
+### 注意
+
+- 浏览器验收工具 `tests/browser-check.mjs` / `tests/fusion-live.mjs` 没有在 0.4.0-rc.2 上实跑（本环境拿不到运行中服务的登录令牌）；它们按结构识别折叠行，0.4.0 的行结构已按源码核对与 0.3.0 一致。
+- 本环境没有发布到 npm（npm 缓存只读，无法写入或发布）；源码版本已升到 0.4.0。
+
 ## 0.3.9
 
 ### 修复

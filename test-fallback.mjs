@@ -151,9 +151,10 @@ function loadProviders() {
 					{ id: "probe/deepseek-v4.1-flash", name: "probe/deepseek-v4.1-flash" },
 					{ id: "probe/deepseek-v41-flash", name: "probe/deepseek-v41-flash" },
 					{ id: "probe/DeepSeek-V4-Flash-Vision", name: "probe/DeepSeek-V4-Flash-Vision" },
-					/* a date-suffixed DeepSeek alias known only to models.dev: it has no
-					 * level table of its own and must borrow the official route's */
-					{ id: "probe/deepseek-v4.1-flash-1214", name: "probe/deepseek-v4.1-flash-1214" },
+					/* a synthetic date-suffixed DeepSeek alias known only to models.dev (pi-ai
+					 * 1.11+ now catalogues 1214 itself): it has no level table of its own and
+					 * must borrow the official route's */
+					{ id: "probe/deepseek-v4.1-flash-9999", name: "probe/deepseek-v4.1-flash-9999" },
 					/* the same model under a gateway's deployment qualifier */
 					{ id: "probe/deepseek-v4.1-flash-self", name: "probe/deepseek-v4.1-flash-self" },
 					/* a configured suffix that is not a deployment marker: its own row wins */

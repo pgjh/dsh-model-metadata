@@ -79,7 +79,7 @@ expect("the bundle registers itself under the package's own name", [registration
 {
 	/* `locale` is declared so the fused cells can follow the Settings page's language;
 	 * the bundle still works when the service is absent (see the dictionary assertions). */
-	expect("the client plugin declares its services", exportsOf.inject, ["slots", "remote", "remote.settings", "locale"]);
+	expect("the client plugin declares its services", exportsOf.inject, ["slots", "remote", "locale"]);
 	/* The picker must be DSH's own dropdown: a platform <select> is what the owner
 	 * saw opening the operating system's radio sheet on mobile. */
 	expect("the bundle loads DSH's primitives and a React root to draw into", required.includes("@deepseek-ai/dsh-client-ui-primitives") && required.includes("react-dom/client"), true);
@@ -88,9 +88,12 @@ expect("the bundle registers itself under the package's own name", [registration
 	/* Drive the registration the slot API performs, then compare the twins. */
 	const client = exportsOf.__test;
 	const slotCalls = [];
+	const fakeSettings = { mutate: () => ({ ok: true }) };
 	const ctx = {
 		slots: { inject: (name, callback) => callback(), register: (options, component) => slotCalls.push({ options, component }) },
-		remote: { settings: { mutate: () => ({ ok: true }) } }
+		remote: { settings: fakeSettings },
+		/* What DSH 0.4's Cordis returns for the renamed associated key. */
+		get: (name) => (name === "remote:settings" || name === "remote.settings" ? fakeSettings : undefined)
 	};
 	exportsOf.apply(ctx);
 	expect("it registers into the provider-card seat, keyed by the settings namespace", [slotCalls[0]?.options.name, slotCalls[0]?.options.key], ["settings.models.provider-card", "llm-pi-ai"]);
@@ -103,6 +106,10 @@ expect("the bundle registers itself under the package's own name", [registration
 	expect("the card gets nothing visible of its own: two hidden markers, no block", [view?.type, view?.children?.length, view?.children?.map((child) => child === null ? null : child.props?.style?.display)], [Symbol.for("react.fragment"), 3, ["none", "none", null]]);
 	const blank = cell({});
 	expect("a card with no route id renders nothing", blank?.type?.(blank.props), null);
+	/* DSH 0.4 renamed the associated key to `remote:settings`; DSH 0.3 only knows
+	 * `remote.settings`. The client resolves either at use time rather than failing
+	 * to activate on one of the two releases. */
+	expect("the client reads the settings namespace across 0.3's dot key and 0.4's colon key", [client.remoteSettingsOf({ get: (name) => (name === "remote:settings" ? fakeSettings : undefined) }) === fakeSettings, client.remoteSettingsOf({ get: (name) => (name === "remote.settings" ? fakeSettings : undefined) }) === fakeSettings, element?.props?.remote?.settings === fakeSettings], [true, true, true]);
 
 	expect("twins: managed fields", [client.PANEL_FIELDS, client.EDITABLE_FIELDS], [panel.PANEL_FIELDS, panel.EDITABLE_FIELDS]);
 	expect("twins: the settings namespace is spelled once, not twice", client.NS, panel.SETTINGS_NAMESPACE);
@@ -248,8 +255,10 @@ expect("the bundle registers itself under the package's own name", [registration
 	 * 0.2.2 prepends a drag handle and wraps both text inputs in <label>s, so the id input
 	 * stopped being the row's first child and every fused cell stopped mounting ("自动匹配
 	 * 不见了"). DSH 0.3.0 folds each row into a `[data-row-key]` entry whose summary span
-	 * carries the id while folded and whose inputs only exist while unfolded. These
-	 * fixtures are the three shapes, reduced to what the watcher reads.
+	 * carries the id while folded and whose inputs only exist while unfolded; 0.4.0 keeps
+	 * that entry and puts its row grid in a nested `modelRow`. These fixtures are the
+	 * shapes, reduced to what the watcher reads: it takes the grid the toggle sits in, so
+	 * the 0.4.0 nesting does not move the cell off its row.
 	 */
 	const fakeElement = (tag, options = {}) => {
 		const node = {
@@ -311,7 +320,7 @@ expect("the bundle registers itself under the package's own name", [registration
 	const modernEntry = fakeElement("div", { children: [modernRow, fakeElement("div", { children: [fakeElement("fieldset")] }), ourCell] });
 	const modernCard = fakeElement("li", { children: [modernEntry] });
 
-	/* DSH 0.3.0, folded: [data-row-key] entry -> grip span + row grid -> summary + toggle + delete. */
+	/* DSH 0.3.0 and 0.4.0, folded: [data-row-key] entry -> grip span + row grid -> summary + toggle + delete. */
 	const folded30Id = fakeElement("span", { text: "cpa/model-folded" });
 	const folded30Toggle = fakeElement("button", { attributes: { "aria-expanded": "false", "aria-label": "模型选项 1" } });
 	const folded30Row = fakeElement("div", { children: [
@@ -325,10 +334,11 @@ expect("the bundle registers itself under the package's own name", [registration
 	] });
 	const folded30Card = fakeElement("li", { children: [folded30Entry] });
 
-	/* DSH 0.3.0, unfolded: labels with the inputs, the advanced grid, and the same toggle. */
+	/* DSH 0.3.0 and 0.4.0, unfolded: labels with the inputs, the advanced grid inside the
+	 * row grid (0.4.0 marks it `data-expanded`), and the same toggle. */
 	const expanded30Id = fakeElement("input", { attributes: { type: "text" }, value: "cpa/model-expanded" });
 	const expanded30Toggle = fakeElement("button", { attributes: { "aria-expanded": "true", "aria-label": "模型选项 2" } });
-	const expanded30Row = fakeElement("div", { children: [
+	const expanded30Row = fakeElement("div", { attributes: { "data-expanded": "true" }, children: [
 		fakeElement("label", { children: [expanded30Id] }),
 		fakeElement("label", { children: [fakeElement("input", { attributes: { type: "text" }, value: "" })] }),
 		expanded30Toggle,
@@ -361,11 +371,11 @@ expect("the bundle registers itself under the package's own name", [registration
 	expect("rows: a row without a text input is not a model row", client.idInputOf(fakeElement("div", { children: [fakeElement("button")] })), null);
 	/* 0.3.0: folded and unfolded rows are both model rows; the fold-section toggle is not,
 	 * and an id is read from the summary while folded or from the input while unfolded. */
-	expect("rows: 0.3.0's folded row is found and its id comes from the summary", [client.rowToggles(folded30Card).length, client.rowToggles(folded30Card)[0] === folded30Toggle, client.rowIdOf(folded30Row)], [1, true, { id: "cpa/model-folded", input: null }]);
-	expect("rows: 0.3.0's unfolded row keeps its id input", [client.rowToggles(expanded30Card).length, client.rowIdOf(expanded30Row).id, client.rowIdOf(expanded30Row).input === expanded30Id], [1, "cpa/model-expanded", true]);
-	expect("rows: a 0.3.0 card finds both rows, folded first, and ignores the fold-section toggle", [client.rowToggles(foldSectionCard).length, client.rowToggles(foldSectionCard)[0] === folded30Toggle, client.rowToggles(foldSectionCard)[1] === expanded30Toggle], [2, true, true]);
+	expect("rows: 0.3.0/0.4.0's folded row is found and its id comes from the summary", [client.rowToggles(folded30Card).length, client.rowToggles(folded30Card)[0] === folded30Toggle, client.rowIdOf(folded30Row)], [1, true, { id: "cpa/model-folded", input: null }]);
+	expect("rows: 0.3.0/0.4.0's unfolded row keeps its id input", [client.rowToggles(expanded30Card).length, client.rowIdOf(expanded30Row).id, client.rowIdOf(expanded30Row).input === expanded30Id], [1, "cpa/model-expanded", true]);
+	expect("rows: a 0.3.0/0.4.0 card finds both rows, folded first, and ignores the fold-section toggle", [client.rowToggles(foldSectionCard).length, client.rowToggles(foldSectionCard)[0] === folded30Toggle, client.rowToggles(foldSectionCard)[1] === expanded30Toggle], [2, true, true]);
 	expect("rows: an untyped folded row's placeholder is not a model id", client.rowIdOf(unnamed30Row).id, "");
-	expect("rows: 0.3.0 draws its own controls too, so both row shapes ask for the readout only", [client.readoutOnlyRow(folded30Row), client.readoutOnlyRow(expanded30Row), client.readoutOnlyRow(legacyRow)], [true, true, false]);
+	expect("rows: 0.3.0/0.4.0 draws its own controls too, so both row shapes ask for the readout only", [client.readoutOnlyRow(folded30Row), client.readoutOnlyRow(expanded30Row), client.readoutOnlyRow(legacyRow)], [true, true, false]);
 	/* The 0.3.0 entry is a four-column grid: the readout has to span it, or it sits in the
 	 * first column only (which is what it did before this build was recognised). */
 	expect("rows: the readout spans every column of the entry grid", client.Cell({ row: bareRow, choice: client.initialChoice(bareRow), classes: {}, message: undefined, busy: false, readoutOnly: true, dirty: false, onChoice: () => {}, onCommit: () => {} })?.props?.style?.gridColumn, "1 / -1");
