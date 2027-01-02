@@ -230,7 +230,7 @@ const MIRROR = "https://mirror.example/api.json";
 const RAW = {
 	"alpha-vendor": {
 		models: {
-			"acme-chat-large": { name: "Acme Chat Large", limit: { context: 131072, output: 16384 }, modalities: { input: ["text", "image"] }, reasoning: true },
+			"acme-chat-large": { name: "Acme Chat Large", limit: { context: 131072, input: 114688, output: 16384 }, modalities: { input: ["text", "image"] }, reasoning: true },
 			"acme-chat-small": { name: "acme-chat-small", limit: { context: 32768, output: 4096 }, modalities: { input: ["text", "audio"] }, reasoning: "yes" },
 			"acme-audio-only": { name: "Acme Audio Only", modalities: { input: ["audio"] } }
 		}
@@ -253,6 +253,7 @@ const snapshot = flattenModelsDev(RAW, MIRROR, 'W/"abc"');
 expect("a flattened row records the provider it came from", [snapshot.models["acme-chat-large"].provider, snapshot.models["beta-visual-1"].provider], ["alpha-vendor", "beta-vendor"]);
 expect("a display name is kept when it differs from the id, and omitted when it is the id", [snapshot.models["acme-chat-large"].name, "name" in snapshot.models["acme-chat-small"]], ["Acme Chat Large", false]);
 expect("the capacity pair comes from limit.context and limit.output", [snapshot.models["acme-chat-large"].contextWindow, snapshot.models["acme-chat-large"].maxTokens], [131072, 16384]);
+expect("input tokens are distinct from both context and modalities", snapshot.models["acme-chat-large"].maxInputTokens, 114688);
 expect("only the modalities the seam models survive, and an empty result carries no field", [snapshot.models["acme-chat-large"].input, snapshot.models["acme-chat-small"].input, "input" in snapshot.models["acme-audio-only"]], [["text", "image"], ["text"], false]);
 expect("a zero, negative, fractional, textual or missing capacity is left absent", ["contextWindow" in snapshot.models["beta-visual-1"], "maxTokens" in snapshot.models["beta-visual-1"], "contextWindow" in snapshot.models["eps-chat-fractional"], "maxTokens" in snapshot.models["eps-chat-fractional"], "contextWindow" in snapshot.models["eps-chat-no-limit"], "maxTokens" in snapshot.models["eps-chat-no-limit"]], [false, false, false, false, false, false]);
 expect("a row that is not an object is skipped", "eps-chat-not-a-row" in snapshot.models, false);
@@ -290,6 +291,8 @@ expect("a third provider keeps its row too", [triple.count, new Set(Object.keys(
 /* A provider whose own id is already prefixed collides with nothing. */
 const prefixed = flattenModelsDev({ a: { models: { x: {} } }, b: { models: { "b/x": {} } } }, MIRROR);
 expect("a prefixed id that would collide gets its own key", prefixed.count, 2);
+const collision = flattenModelsDev({ mirror: { models: { x: {}, "b/x": {} } }, b: { models: { x: {} } } }, MIRROR);
+expect("a numbered storage key keeps the original model id", collision.models["b/x#2"].id, "x");
 
 /*
  * The runtime reads the written document back with a single JSON.parse, so the
